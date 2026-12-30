@@ -520,7 +520,6 @@ def create_app(config: Optional[AppConfig] = None) -> Flask:
             return None
 
     def _complete_run_if_current(control: ActiveRunControl, report: TestReport) -> bool:
-        report_to_store: Optional[TestReport] = None
         with app.config["run_state_lock"]:
             if not _is_current_run(control) or control.finalized:
                 return False
@@ -536,6 +535,8 @@ def create_app(config: Optional[AppConfig] = None) -> Flask:
                 report_to_store = report
             app.config["latest_report"] = report_to_store
             control.finalized = True
+            # Clients read history as soon as the status endpoint reports idle.
+            entry = _save_report_history(report_to_store)
             app.config["run_active"] = False
             app.config["stop_requested"] = False
             app.config["active_run_id"] = None
@@ -545,9 +546,7 @@ def create_app(config: Optional[AppConfig] = None) -> Flask:
             app.config["stop_event"] = threading.Event()
             app.config["active_model_warmup_metadata"] = None
             app.config["scheduled_run_started_at_utc"] = None
-        if report_to_store is not None:
-            entry = _save_report_history(report_to_store)
-            _record_model_warmup_schedule_completion(report_to_store, entry)
+        _record_model_warmup_schedule_completion(report_to_store, entry)
         return True
 
     def _build_partial_report_from_progress(include_empty: bool = False) -> Optional[TestReport]:
@@ -768,6 +767,7 @@ def create_app(config: Optional[AppConfig] = None) -> Flask:
         with app.config["run_state_lock"]:
             app.config["latest_report"] = finalized_report
             control.finalized = True
+            entry = _save_report_history(finalized_report)
             app.config["run_active"] = False
             app.config["stop_requested"] = False
             if _is_current_run(control):
@@ -778,7 +778,6 @@ def create_app(config: Optional[AppConfig] = None) -> Flask:
                 app.config["stop_event"] = threading.Event()
             app.config["active_model_warmup_metadata"] = None
             app.config["scheduled_run_started_at_utc"] = None
-        entry = _save_report_history(finalized_report)
         _record_model_warmup_schedule_completion(finalized_report, entry)
         return finalized_report
 
@@ -1437,13 +1436,13 @@ def create_app(config: Optional[AppConfig] = None) -> Flask:
 
     @app.route("/run/stop", methods=["POST"])
     def stop_run():
-        control = app.config.get("active_run_control")
-        if isinstance(control, ActiveRunControl):
-            now = datetime.now(timezone.utc)
-            with app.config["run_state_lock"]:
-                control.stop_requested_at = control.stop_requested_at or now
+        with app.config["run_state_lock"]:
+            control = app.config.get("active_run_control")
+            if isinstance(control, ActiveRunControl):
+                control.stop_requested_at = control.stop_requested_at or datetime.now(timezone.utc)
                 app.config["stop_requested"] = True
                 control.stop_event.set()
+        if isinstance(control, ActiveRunControl):
             if _wants_json():
                 return jsonify({"ok": True, "stop_requested": True})
             flash("AVA Spec Warm Up stop requested.")

@@ -3,10 +3,12 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+import threading
 import time
 
 import pytest
 
+from ava_warmup.history import RunHistoryStore
 from ava_warmup.progress import ProgressEmitter
 from ava_warmup.runner import (
     MODEL_WARMUP_FIXED_MESSAGE,
@@ -215,6 +217,36 @@ def test_run_model_warm_up_json_completes_and_persists_history(client):
     assert "Welcome" in results_body
     assert MODEL_WARMUP_FIXED_MESSAGE in results_body
     assert "Back to Top" in results_body
+
+
+def test_run_stays_active_until_history_is_saved(client, monkeypatch):
+    saving = threading.Event()
+    release = threading.Event()
+    save = RunHistoryStore.save_report
+
+    def delayed_save(store, report):
+        saving.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("History save was not released")
+        return save(store, report)
+
+    monkeypatch.setattr(RunHistoryStore, "save_report", delayed_save)
+    payload = {
+        "deployment_id": "deploy-123",
+        "region": "usw2.pure.cloud",
+        "attempt_count": 1,
+        "execution_mode": "serial",
+        "pacing_seconds": 1.0,
+    }
+    try:
+        assert client.post("/run/model_warm_up", json=payload).status_code == 202
+        assert saving.wait(timeout=2)
+        assert client.get("/run/status").get_json()["run_active"] is True
+        assert client.post("/run/model_warm_up", json=payload).status_code == 409
+    finally:
+        release.set()
+    _wait_until_idle(client)
+    assert len(client.get("/results/history").get_json()["runs"]) == 1
 
 
 def test_run_model_warm_up_uses_selected_custom_suite(client):
@@ -753,8 +785,8 @@ def test_logout_clears_session(client):
 
 
 def test_static_assets_accessible_without_login(anonymous_client):
-    response = anonymous_client.get("/static/css/app.css")
-    assert response.status_code == 200
+    with anonymous_client.get("/static/css/app.css") as response:
+        assert response.status_code == 200
 
 
 def test_healthz_accessible_without_login(anonymous_client):
