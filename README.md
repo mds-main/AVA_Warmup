@@ -13,7 +13,7 @@ Standalone Flask application for warming up a Genesys Cloud AVA/Web Messaging de
 
 ## Quick Start
 
-Run these commands from the repository root. CI validates Python `3.9` and `3.11`; use Python `3.9` or newer.
+Run these commands from the repository root with Python `3.9` or newer.
 
 ```bash
 python3 -m venv .venv
@@ -276,7 +276,15 @@ For exports, add `history_run_id=<run_id>` to export a specific retained history
 
 ## Testing
 
-Run validation from the repository root:
+Before pushing, run the full local checks from the repository root with [uv](https://docs.astral.sh/uv/).
+
+```bash
+./scripts/check.sh
+```
+
+The script uses isolated Python `3.9` and `3.11` environments. It installs `requirements.txt`, compiles the application and tests, and runs the full test suite on each version. The first run may download missing interpreters and dependencies.
+
+To run checks in an existing virtual environment, use these commands.
 
 ```bash
 python3 -m compileall ava_warmup tests

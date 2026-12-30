@@ -62,7 +62,9 @@ Keep these routes backward-compatible unless intentionally changing the standalo
 
 ## Validation
 
-After edits, run:
+Run all checks locally. Do not configure GitHub Actions or GitHub workflows. Before pushing, run `./scripts/check.sh` to validate Python 3.9 and 3.11.
+
+After edits, run the following in a local virtual environment.
 
 ```bash
 python3 -m compileall ava_warmup tests
